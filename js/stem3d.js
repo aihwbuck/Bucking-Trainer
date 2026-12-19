@@ -519,6 +519,24 @@
       applyCamera();
       renderer.render(scene, camera);
       layoutLabels();
+      shareCamera();
+    }
+    // Lets a second viewer follow this one: report the camera whenever it changes.
+    var lastSig = "";
+    function camSig() { return [st.yaw, st.pitch, st.dist, st.tx, st.roll].map(function (v) { return v.toFixed(4); }).join(",") + (st.fitted ? "f" : ""); }
+    function shareCamera() {
+      var sg = camSig();
+      if (sg === lastSig) return;
+      lastSig = sg;
+      if (opts.onCamera) opts.onCamera({ yaw: st.yaw, pitch: st.pitch, dist: st.dist, tx: st.tx, roll: st.roll, fitted: st.fitted });
+    }
+    function setCamera(c) {
+      var rolled = Math.abs(c.roll - st.roll) > 1e-6;
+      st.anim = null;
+      st.yaw = c.yaw; st.pitch = c.pitch; st.dist = c.dist; st.tx = c.tx; st.roll = c.roll; st.fitted = c.fitted;
+      lastSig = camSig();
+      if (rolled) { buildStem(); buildCuts(); }
+      invalidate();
     }
     var reduce = root.matchMedia && root.matchMedia("(prefers-reduced-motion: reduce)").matches;
     function animate(to, ms, done) {
@@ -669,7 +687,7 @@
     return {
       setCuts: function (c) { st.cuts = c.slice(); buildCuts(); syncChips(); invalidate(); },
       setPieces: function (p) { st.pieces = p; st.hover = null; buildStem(); buildCuts(); buildGhost(); syncChips(); syncPieceLabels(); invalidate(); },
-      setView: setView, roll: roll,
+      setView: setView, roll: roll, setCamera: setCamera,
       zoomIn: function () { zoom(0.8); }, zoomOut: function () { zoom(1.25); },
       renderNow: function () { if (raf) cancelAnimationFrame(raf); raf = 0; tick(performance.now()); },
       dispose: function () {

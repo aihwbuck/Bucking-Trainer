@@ -7,7 +7,7 @@
   var PRACTISES = { "read-the-stem": "Fitting logs to the clear wood", "volume-vs-value": "Giving up volume for grade", "butt-rot": "Dealing with rot (rare)", "heavy-sweep": "Dealing with a crook (extreme)" };
   var app = document.getElementById("app"), rail = document.getElementById("rail");
   var KEY = "bucking-trainer.v2";
-  var view = null;
+  var view = null, view2 = null;          // view2 is the second 3D viewer on the result page
 
   S.forEach(function (s) { s.best = E.optimise(s.stem, P); });
 
@@ -29,7 +29,7 @@
     return '<i class="sw" style="background:' + p.grade.color + '"></i>' + esc(p.grade.name);
   }
   function tier(v) { return v >= 0.9 ? "is-good" : v >= 0.6 ? "is-mid" : "is-low"; }
-  function dropView() { if (view) { view.dispose(); view = null; } }
+  function dropView() { if (view) { view.dispose(); view = null; } if (view2) { view2.dispose(); view2 = null; } }
 
   // Pieces as the 3D view and the scan map want them.
   function shownPieces(r) {
@@ -67,12 +67,12 @@
   }
 
   // ---------- 3D bench ----------
-  function bench(extraHtml, short) {
+  function bench(extraHtml, short, canvasHtml) {
     return '<div class="vp-bar"><div class="vp-tools">' +
       '<div class="seg" id="views" role="group" aria-label="View"><button type="button" data-v="fit" aria-pressed="true">Whole stem</button><button type="button" data-v="side" aria-pressed="false">Side</button><button type="button" data-v="top" aria-pressed="false">Top</button><button type="button" data-v="butt" aria-pressed="false">Butt end</button></div>' +
       '<button type="button" class="tool" data-v="roll" title="Turn the log a quarter turn to see the next face"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/></svg>Roll log</button>' +
       '<div class="seg" role="group" aria-label="Zoom"><button type="button" class="sq" data-v="out" aria-label="Zoom out">−</button><button type="button" class="sq" data-v="in" aria-label="Zoom in">+</button></div></div>' +
-      (extraHtml || "") + '</div><div class="vp-canvas' + (short ? " is-short" : "") + '" id="vp"></div>';
+      (extraHtml || "") + "</div>" + (canvasHtml || '<div class="vp-canvas' + (short ? " is-short" : "") + '" id="vp"></div>');
   }
   function wireBench() {
     $(".vp-tools").addEventListener("click", function (ev) {
@@ -80,8 +80,10 @@
       var v = b.getAttribute("data-v");
       if (v === "roll") view.roll(); else if (v === "in") view.zoomIn(); else if (v === "out") view.zoomOut(); else view.setView(v);
     });
-    $("#vp").addEventListener("viewchange", function (ev) {       // show which preset view is active
-      Array.prototype.forEach.call($("#views").children, function (x) { x.setAttribute("aria-pressed", x.getAttribute("data-v") === ev.detail ? "true" : "false"); });
+    Array.prototype.forEach.call(document.querySelectorAll(".vp-canvas"), function (el) {
+      el.addEventListener("viewchange", function (ev) {            // show which preset view is active
+        Array.prototype.forEach.call($("#views").children, function (x) { x.setAttribute("aria-pressed", x.getAttribute("data-v") === ev.detail ? "true" : "false"); });
+      });
     });
   }
   var LEGEND = '<div class="legend"><span><i class="lg-knot"></i>Knot</span><span><i class="lg-rot"></i>Rot</span><span><i class="lg-cut"></i>Cut</span></div>';
@@ -227,7 +229,9 @@
       "<div><dt>Best pattern</dt><dd>" + money(best.value) + "</dd><p>" + Math.round(best.net) + " board feet</p></div>" +
       "<div><dt>Left on the landing</dt><dd class=\"" + (cap >= 0.995 ? "is-none" : "is-gap") + "\">" + money(Math.max(0, best.value - you.value)) + "</dd><p>You captured " + pct(cap) + " of the best value</p></div>" +
       '<div class="cmp">' + bars("Value", you.value, best.value, money) + bars("Volume", you.net, best.net, function (v) { return Math.round(v) + " bd ft"; }) + "</div></dl>" +
-      '<section class="bench">' + bench('<div class="seg" id="pattern" role="group" aria-label="Pattern shown in 3D"><button type="button" data-p="you" aria-pressed="true">Your cuts</button><button type="button" data-p="best" aria-pressed="false">Best pattern</button></div>') +
+      '<section class="bench">' + bench('<span class="vp-hint">Drag either log. Both views move together.</span>', false,
+        '<div class="vp-pane"><p class="vp-tag"><b>Your cuts</b> ' + money(you.value) + '</p><div class="vp-canvas is-pair" id="vp"></div></div>' +
+        '<div class="vp-pane"><p class="vp-tag"><b>Best pattern</b> ' + money(best.value) + '</p><div class="vp-canvas is-pair" id="vp2"></div></div>') +
       '<div class="map"><div class="map-head"><h3>Both patterns on the scan map</h3>' + LEGEND + '</div><div class="strip-wrap" id="strip"></div></div></section>' +
       '<section class="stack"><h2>Your cuts, log by log</h2>' + pieceTable(you) + "</section>" +
       '<section class="stack"><h2>Best pattern, log by log</h2>' + pieceTable(best) + "</section>" +
@@ -235,14 +239,12 @@
       '<div class="nav-row"><a class="btn" href="#s/' + s.id + '">Try this stem again</a><a class="btn btn-primary" href="' + next + '">' + (last ? "See summary" : "Next exercise") + "</a></div>";
 
     Strip.render($("#strip"), s.stem, { rows: [{ name: "Yours", pieces: stripPieces(you) }, { name: "Best", pieces: stripPieces(best) }], label: "Your cuts and the best pattern on the scan map" });
-    view = Stem3D.create($("#vp"), { stem: s.stem, seed: s.id, interactive: false, label: "3D view of the bucked stem" });
+    // Two viewers, one above the other, sharing one camera so the cuts line up.
+    view = Stem3D.create($("#vp"), { stem: s.stem, seed: s.id, interactive: false, label: "3D view of the stem bucked with your cuts", onCamera: function (c) { if (view2) view2.setCamera(c); } });
+    view2 = Stem3D.create($("#vp2"), { stem: s.stem, seed: s.id, interactive: false, label: "3D view of the stem bucked with the best pattern", onCamera: function (c) { if (view) view.setCamera(c); } });
     if (view) view.setPieces(shownPieces(you));
+    if (view2) view2.setPieces(shownPieces(best));
     wireBench();
-    $("#pattern").addEventListener("click", function (ev) {
-      var b = ev.target.closest("button"); if (!b || !view) return;
-      Array.prototype.forEach.call(this.children, function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
-      view.setPieces(shownPieces(b.getAttribute("data-p") === "best" ? best : you));
-    });
   }
 
   // ---------- summary ----------
